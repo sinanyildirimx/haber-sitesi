@@ -30,7 +30,14 @@ export function onayLinki(token: string): string {
   return `${siteAdresi()}/onay/${token}`;
 }
 
+/**
+ * Onay maili ŞİMDİLİK KAPALI: Ajan haberleri doğrudan yayına alıyor, hiçbir yerden mail gitmez.
+ * Yeniden açmak için true yapın (ajan da tekrar taslak + mail akışına alınmalı: lib/ajan.ts).
+ */
+export const ONAY_MAILI_ACIK = false;
+
 export async function taslakBildirimiGonder(haber: OnayBilgisi, { test = false } = {}): Promise<void> {
+  if (!ONAY_MAILI_ACIK) throw new Error("Onay maili şu anda kapalı.");
   const link = onayLinki(haber.onayTokeni);
   const konu = `${test ? "[Test] " : ""}Polomp · Onay bekliyor: ${haber.baslik}`;
   const kategori = KATEGORILER[haber.kategori]?.ad ?? haber.kategori;

@@ -182,15 +182,23 @@ export async function tokenIleYayinla(token: string): Promise<Haber | undefined>
  * Ajanın aynı haberi ikinci kez önermemesi için: Son günlerde (durumu ne olursa olsun)
  * veritabanına girmiş haberlerin kaynak linkleri ve başlıkları.
  */
-export async function sonEklenenler(gun: number): Promise<{ kaynakUrl: string; baslik: string }[]> {
+export async function sonEklenenler(
+  gun: number,
+): Promise<{ kaynakUrl: string; kaynakAdi: string; baslik: string; kategori: string; durum: HaberDurumu }[]> {
   const sinir = new Date(Date.now() - gun * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await tablo()
-    .select("kaynak_url, baslik")
+    .select("kaynak_url, kaynak_adi, baslik, kategori, durum")
     .gte("olusturulma_tarihi", sinir)
     .order("olusturulma_tarihi", { ascending: false })
     .limit(500);
   hataKontrol(error);
-  return (data ?? []).map((s) => ({ kaynakUrl: s.kaynak_url, baslik: s.baslik }));
+  return (data ?? []).map((s) => ({
+    kaynakUrl: s.kaynak_url,
+    kaynakAdi: s.kaynak_adi,
+    baslik: s.baslik,
+    kategori: s.kategori,
+    durum: s.durum,
+  }));
 }
 
 export type YeniTaslak = Pick<Haber, "baslik" | "ozet" | "paragraflar" | "kategori" | "kaynakAdi" | "kaynakUrl"> & {
@@ -199,8 +207,11 @@ export type YeniTaslak = Pick<Haber, "baslik" | "ozet" | "paragraflar" | "katego
   videoUrl?: string | null;
 };
 
-/** Yeni taslak ekler. onay_tokeni ve tarih veritabanı tarafından otomatik üretilir. */
-export async function taslakEkle(t: YeniTaslak): Promise<OnayBilgisi> {
+/** Yeni taslak ekler (onay bekler). */
+export const taslakEkle = (t: YeniTaslak) => haberEkle(t, "taslak");
+
+/** Yeni haber ekler. onay_tokeni ve tarih veritabanı tarafından otomatik üretilir. */
+export async function haberEkle(t: YeniTaslak, durum: HaberDurumu): Promise<OnayBilgisi> {
   const { data, error } = await tablo()
     .insert({
       slug: t.slug,
@@ -212,7 +223,7 @@ export async function taslakEkle(t: YeniTaslak): Promise<OnayBilgisi> {
       kaynak_url: t.kaynakUrl,
       gorsel_url: t.gorselUrl ?? null,
       video_url: t.videoUrl ?? null,
-      durum: "taslak",
+      durum,
     })
     .select(`${ALANLAR}, onay_tokeni`)
     .single();

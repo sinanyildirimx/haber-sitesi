@@ -5,11 +5,11 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Polomp — Bilim, Teknoloji, Tarih ve Küresel Gündem",
+    default: "Polomp — Tarih, Bilim, Teknoloji, Oyun, Otomobil ve Eğlence",
     template: "%s · Polomp",
   },
   description:
-    "Bilim, teknoloji, yapay zeka, tarih ve küresel gündemden özenle seçilmiş, merak uyandıran ve öğretici haber özetleri.",
+    "Tarih, bilim, teknoloji, yapay zeka, oyun, otomobil ve eğlence dünyasından özenle seçilmiş, merak uyandıran haber özetleri.",
 };
 
 export const viewport: Viewport = {

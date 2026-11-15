@@ -1,17 +1,16 @@
 import "server-only";
-import { taslakBildirimiGonder } from "./eposta";
 import { geminiJson } from "./gemini";
-import { sonEklenenler, taslakEkle } from "./haberler";
-import { gecerliKategori, KATEGORI_SLUGLARI, type KategoriSlug } from "./kategoriler";
+import { haberEkle, sonEklenenler } from "./haberler";
+import { gecerliKategori, KATEGORI_SLUGLARI, KATEGORILER, type KategoriSlug } from "./kategoriler";
 import { KAYNAKLAR } from "./kaynaklar";
 import { gorseliDogrula, kaynaklariTara, sayfayiIncele, type Aday } from "./rss";
 import { slugla } from "./slug";
 
 /*
  * Polomp AI Haber Derleme Ajanı
- * 1) RSS kaynaklarını tarar  2) yasaklı konuları eler ve en iyi haberleri seçer
- * 3) her biri için özgün Türkçe derleme yazar  4) "taslak" (onay bekliyor) olarak kaydeder
- * 5) tam metinli onay mailini gönderir. Hiçbir haber onaysız yayınlanmaz.
+ * 1) RSS kaynaklarını tarar  2) yasaklı konuları ve son yayınlanan sitelerin haberlerini eler (rotasyon)
+ * 3) en iyi haberi seçer  4) özgün Türkçe derleme yazar  5) doğrudan "yayinda" olarak kaydeder.
+ * Onay maili şimdilik kapalı. Saatlik çalışır (GitHub Actions); gece yasağı app/api/ajan/route.ts içinde.
  */
 
 export type AjanAyari = { gun: number; adet: number };
@@ -19,8 +18,9 @@ export type AjanAyari = { gun: number; adet: number };
 export type AjanRaporu = {
   taranacakKaynak: number;
   adaySayisi: number;
+  rotasyondaBeklenen: string[];
   secilen: number;
-  kaydedilen: { baslik: string; kategori: string; kaynak: string; mail: boolean; gorsel: boolean; video: boolean }[];
+  kaydedilen: { baslik: string; kategori: string; kaynak: string; gorsel: boolean; video: boolean }[];
   elenen: { baslik: string; neden: string }[];
   kaynakHatalari: string[];
   hatalar: string[];
@@ -29,27 +29,38 @@ export type AjanRaporu = {
 
 /* Yapay zekaya gitmeden önce bariz yasaklı konuları ucuzca ele (asıl eleme yapay zekada). */
 const YASAKLI_KELIMELER =
-  /(?<!\p{L})(cinayet|öldürül|öldürdü|bıçakla|tutuklan|tutuklama|gözaltı|iddianame|savcılık|magazin|dedikodu|boşan|murder|homicide|stabbing|shot dead|arrested|indicted|celebrity|gossip|divorce|rape\b)/iu;
+  /(?<!\p{L})(cinayet|öldürül|öldürdü|bıçakla|silahlı saldırı|tutuklan|tutuklama|gözaltı|iddianame|savcılık|mahkeme|davası|dolandırıcı|sahtekâr|sahtekar|vurgun|aldatıl|magazin|dedikodu|boşan|milletvekili|cumhurbaşkanı|muhalefet|inanamayacaksınız|bakın ne|murder|homicide|stabbing|shot dead|arrested|indicted|lawsuit|sued\b|scam|fraud|celebrity|gossip|divorce|rape\b|senator|congress|parliament|white house|you won'?t believe)/iu;
 
-const KAYNAK_BASINA_EN_FAZLA = 25;
-const YAZIM_GRUBU = 5;
+/** Bir kaynaktan yapay zekaya en fazla bu kadar aday gider (liste dengeli kalsın). */
+const KAYNAK_BASINA_EN_FAZLA = 6;
+/** Son bu kadar yayında kullanılan siteler bu çalıştırmada aday olamaz (kaynak rotasyonu). */
+const ROTASYON_PENCERESI = 4;
+/** Seçilen haber yazımda elenirse sıradaki yedeklerle denenir. */
+const YEDEK_SAYISI = 3;
 const SURE_SINIRI_MS = 230_000;
 
 const EDITORYAL_KURALLAR = `
-KESİN YASAKLAR — aşağıdaki konulara değen hiçbir haberi SEÇME / YAZMA:
-- İç siyaset polemikleri, parti çekişmeleri, seçim kavgaları, siyasetçilerin birbirine yönelik açıklamaları
-- Siyasi tutuklamalar, gözaltılar, davalar, mahkeme süreçleri ve her türlü adli vaka
-- Cinayet, şiddet, savaş sahneleri, terör, kaza/felaket dramı odaklı haberler
-- Magazin, ünlüler, dedikodu, özel hayat
-- Kişisel veri içeren ya da sıradan bir bireyi teşhir eden haberler
-- Reklam/ürün tanıtımı, indirim, fiyat ve kampanya haberleri, telefon/oyun söylentileri
+YALNIZCA ŞU 7 KATEGORİ: Tarih, Bilim, Teknoloji, Yapay Zeka, Oyun, Otomobil, Eğlence (sinema, dizi, müzik, kültür-sanat).
+Bu alanlara girmeyen hiçbir haberi SEÇME / YAZMA.
 
-UYGUN KONULAR — kalıcı bilgi değeri olan, okuru eğiten haberler:
-- Bilim: yeni keşifler, araştırma sonuçları, sağlık bilimi, doğa ve iklim bilimi
-- Teknoloji: önemli teknolojik gelişmeler, mühendislik, enerji, yarı iletkenler
-- Yapay Zeka: yeni modeller, araştırmalar, yapay zekanın bilim ve topluma etkisi (polemik değil, bilgi)
-- Tarih: arkeolojik keşifler, tarihî buluntular ve araştırmalar
-- Küresel Gündem: iklim zirveleri (COP31 gibi), uzay görevleri, uluslararası bilim ve sağlık kararları, BM/WHO gibi kuruluşların küresel önemdeki kararları
+KESİN YASAKLAR — aşağıdakilere en ufak biçimde değen haberi SEÇME / YAZMA:
+- Siyaset: siyasi haberler, siyaset polemikleri, parti/seçim/hükümet tartışmaları, siyasetçilerin açıklamaları, savaş ve diplomatik krizler
+- Cinayet, şiddet, terör, saldırı, kaza/felaket dramı
+- Adli olaylar: tutuklama, gözaltı, dava, mahkeme, soruşturma, suç haberleri
+- Dolandırıcılık, aldatma, sahtekârlık, vurgun tarzı haberler
+- Magazin, ünlülerin özel hayatı, ilişkiler, dedikodu
+- Clickbait: abartılı, yanıltıcı, merak tuzağı başlıklar ve içi boş haberler
+- Kişisel veri içeren ya da sıradan bir bireyi teşhir eden haberler
+- Reklam/ürün tanıtımı, indirim, fiyat ve kampanya haberleri, doğrulanmamış söylentiler
+
+KATEGORİ REHBERİ:
+- tarih: arkeolojik keşifler, tarihî buluntular, tarih araştırmaları
+- bilim: keşifler, araştırma sonuçları, uzay, sağlık bilimi, doğa ve iklim bilimi
+- teknoloji: önemli teknolojik gelişmeler, donanım, yazılım, mühendislik, enerji
+- yapay-zeka: yeni modeller, araştırmalar, yapay zekanın bilim ve topluma etkisi (polemik değil, bilgi)
+- oyun: önemli oyun duyuruları, çıkışlar, oyun endüstrisi ve kültürü
+- otomobil: yeni modeller, elektrikli araçlar, otomotiv teknolojisi
+- eglence: sinema, dizi, müzik, kitap, kültür-sanat etkinlikleri ve eserleri (ünlülerin özel hayatı DEĞİL)
 `.trim();
 
 const KATEGORI_ACIKLAMASI = `Kategori şu değerlerden biri olmalı: ${KATEGORI_SLUGLARI.join(", ")}`;
@@ -67,27 +78,47 @@ type Yazim = {
   }[];
 };
 
-const bekle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const IKILI_UZANTILAR = /^(com|net|org|gov|edu|gen|bel|k12|av|co|ac)\.(tr|uk|jp|au)$/;
+
+/** Rotasyon için sitenin kök alan adı: "tr.motor1.com" → "motor1.com", "www.aa.com.tr" → "aa.com.tr". */
+export function siteAlani(url: string): string {
+  try {
+    const parcalar = new URL(url).hostname.toLowerCase().replace(/^www\./, "").split(".");
+    const son2 = parcalar.slice(-2).join(".");
+    return IKILI_UZANTILAR.test(son2) ? parcalar.slice(-3).join(".") : son2;
+  } catch {
+    return url;
+  }
+}
 
 function tarihTr(iso: string) {
   return new Date(iso).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", dateStyle: "short", timeStyle: "short" });
 }
 
-async function sec(adaylar: Aday[], oncekiler: string[], adet: number): Promise<Secim["secilenler"]> {
+async function sec(
+  adaylar: Aday[],
+  oncekiler: string[],
+  sonKategoriler: string[],
+  adet: number,
+): Promise<Secim["secilenler"]> {
   const liste = adaylar
-    .map((a, i) => `[${i}] (${a.kaynakAdi} · ${tarihTr(a.tarih)}) ${a.baslik} — ${a.aciklama.slice(0, 220)}`)
+    .map((a, i) => `[${i}] (${a.kaynakAdi} · ${tarihTr(a.tarih)}) ${a.baslik} — ${a.aciklama.slice(0, 200)}`)
     .join("\n");
 
-  const sistem = `Sen Polomp adlı Türkçe bilim, teknoloji ve kültür haber sitesinin kıdemli editörüsün.
+  const sistem = `Sen Polomp adlı Türkçe tarih, bilim, teknoloji, oyun, otomobil ve eğlence haber sitesinin kıdemli editörüsün.
 Görevin, sana verilen RSS haber adayları listesinden okura en değerli, en ilgi çekici ve güvenilir haberleri seçmek.
 
 ${EDITORYAL_KURALLAR}
 
 SEÇİM İLKELERİ:
-- En fazla ${adet} haber seç. Yeterince iyi aday yoksa daha az seç; kalitesiz haberle sayıyı doldurma.
+- En fazla ${adet} haber seç ve EN İYİDEN BAŞLAYARAK sırala (ilk seçilen yayınlanacak, diğerleri yedektir).
+  Yeterince iyi aday yoksa daha az seç; kalitesiz haberle sayıyı doldurma. Hiç uygun yoksa boş liste döndür.
 - Aynı olayı anlatan birden fazla adaydan yalnızca en kapsamlı olanı seç.
 - "Daha önce yayımlananlar" listesindeki konularla aynı olan haberleri seçme.
-- Kategorilerde çeşitlilik sağlamaya çalış (hepsi aynı alandan olmasın), ama kaliteden ödün verme.
+- Kategori çeşitliliği: Son yayınlanan haberlerin kategorileri: ${sonKategoriler.join(", ") || "(yok)"}.
+  Eşit kalitede adaylar arasında bunlardan farklı bir kategoriyi tercih et.
+- Kaynak çeşitliliği: Seçtiğin haberler farklı kaynaklardan olsun.
+- Türkiye'deki okuru da ilgilendiren gelişmelere öncelik ver; Türkçe ve yabancı kaynakları dengeli kullan.
 - Önemli, kalıcı ve eğitici gelişmeleri; dar teknik makaleler, ürün incelemeleri ve rutin duyurulara tercih et.
 - ${KATEGORI_ACIKLAMASI}
 
@@ -107,9 +138,9 @@ ${liste}`;
     .slice(0, adet);
 }
 
-async function yaz(grup: { no: number; aday: Aday; kategori: string; metin: string }[]): Promise<Yazim["haberler"]> {
-  const sistem = `Sen Polomp adlı Türkçe bilim, teknoloji ve kültür haber sitesinin yazarısın.
-Sana verilen kaynak haberlerden, Türkçe okur için özgün DERLEME makaleler yazıyorsun.
+async function yaz(g: { no: number; aday: Aday; kategori: string; metin: string }): Promise<Yazim["haberler"][number] | undefined> {
+  const sistem = `Sen Polomp adlı Türkçe tarih, bilim, teknoloji, oyun, otomobil ve eğlence haber sitesinin yazarısın.
+Sana verilen kaynak haberden, Türkçe okur için özgün bir DERLEME makale yazıyorsun.
 
 ${EDITORYAL_KURALLAR}
 
@@ -120,27 +151,23 @@ YAZIM KURALLARI:
 - Makale: TAM OLARAK 3 ya da 4 paragraf. Akıcı, eğitici, sade bir Türkçe. Teknik kavramları kısaca açıkla, konunun neden önemli olduğunu ve arka planını anlat. Her paragraf 3-6 cümle.
 - Yalnızca kaynakta yer alan ya da genel kabul görmüş bilgileri kullan; uydurma rakam, isim, tarih veya alıntı EKLEME. Kaynakta belirsiz olan şeyleri kesinmiş gibi yazma.
 - Kişisel veri (sıradan bireylerin isimleri, adresleri vb.) kullanma.
-- Kaynak metin incelendiğinde haber yasaklı bir konuya giriyorsa ya da derleme yazmaya yetecek bilgi yoksa: "uygun": false yap ve "red_nedeni" yaz.
+- Kaynak metin incelendiğinde haber yasaklı bir konuya giriyorsa, 7 kategoriden birine uymuyorsa ya da derleme yazmaya yetecek bilgi yoksa: "uygun": false yap ve "red_nedeni" yaz.
 - ${KATEGORI_ACIKLAMASI}
 
-Yanıtı yalnızca şu JSON biçiminde ver (her haber için bir öğe):
+Yanıtı yalnızca şu JSON biçiminde ver:
 {"haberler":[{"no":<numara>,"uygun":true,"baslik":"...","ozet":"...","paragraflar":["...","...","..."],"kategori":"..."}]}
-Uygun değilse: {"no":<numara>,"uygun":false,"red_nedeni":"..."}`;
+Uygun değilse: {"haberler":[{"no":<numara>,"uygun":false,"red_nedeni":"..."}]}`;
 
-  const istem = grup
-    .map(
-      (g) => `=== HABER no=${g.no} ===
+  const istem = `=== HABER no=${g.no} ===
 Kaynak: ${g.aday.kaynakAdi} (${g.aday.alan})
 Önerilen kategori: ${g.kategori}
 Orijinal başlık: ${g.aday.baslik}
 RSS özeti: ${g.aday.aciklama}
 Kaynak metin:
-${g.metin || "(sayfa metni alınamadı; yalnızca RSS özetini kullan — bilgi yetersizse uygun:false yap)"}`,
-    )
-    .join("\n\n");
+${g.metin || "(sayfa metni alınamadı; yalnızca RSS özetini kullan — bilgi yetersizse uygun:false yap)"}`;
 
   const sonuc = await geminiJson<Yazim>(sistem, istem);
-  return sonuc.haberler ?? [];
+  return (sonuc.haberler ?? []).find((x) => x.no === g.no) ?? sonuc.haberler?.[0];
 }
 
 export async function haberAjaniniCalistir({ gun, adet }: AjanAyari): Promise<AjanRaporu> {
@@ -148,6 +175,7 @@ export async function haberAjaniniCalistir({ gun, adet }: AjanAyari): Promise<Aj
   const rapor: AjanRaporu = {
     taranacakKaynak: KAYNAKLAR.length,
     adaySayisi: 0,
+    rotasyondaBeklenen: [],
     secilen: 0,
     kaydedilen: [],
     elenen: [],
@@ -165,104 +193,106 @@ export async function haberAjaniniCalistir({ gun, adet }: AjanAyari): Promise<Aj
   ]);
   rapor.kaynakHatalari = hatalar;
 
-  // 2) Ön eleme: daha önce işlenmiş linkler, bariz yasaklı başlıklar, kaynak başına üst sınır
+  // 2) Kaynak rotasyonu: Son yayınlanan haberlerin siteleri bu turda aday olamaz.
+  const sonYayinlar = oncekiler.filter((o) => o.durum === "yayinda");
+  const yasakliSiteler = (pencere: number) => new Set(sonYayinlar.slice(0, pencere).map((o) => siteAlani(o.kaynakUrl)));
+
+  // 3) Ön eleme: daha önce işlenmiş linkler, bariz yasaklı başlıklar, kaynak başına üst sınır
   const islenmis = new Set(oncekiler.map((o) => o.kaynakUrl));
-  const kaynakSayaci = new Map<string, number>();
-  const adaylar = hepsi
+  const temiz = hepsi
     .filter((a) => !islenmis.has(a.link))
     .filter((a) => !YASAKLI_KELIMELER.test(`${a.baslik} ${a.aciklama.slice(0, 200)}`))
-    .sort((a, b) => b.tarih.localeCompare(a.tarih))
-    .filter((a) => {
-      const n = (kaynakSayaci.get(a.kaynakAdi) ?? 0) + 1;
-      kaynakSayaci.set(a.kaynakAdi, n);
-      return n <= KAYNAK_BASINA_EN_FAZLA;
-    });
+    .sort((a, b) => b.tarih.localeCompare(a.tarih));
+
+  // Rotasyon penceresi çok dar bırakırsa pencere küçültülür; ama art arda aynı site (pencere=1) asla olmaz.
+  let adaylar: Aday[] = [];
+  for (let pencere = ROTASYON_PENCERESI; pencere >= 1; pencere--) {
+    const yasak = yasakliSiteler(pencere);
+    adaylar = temiz.filter((a) => !yasak.has(siteAlani(a.link)));
+    rapor.rotasyondaBeklenen = [...yasak];
+    if (adaylar.length >= 10 || pencere === 1) break;
+  }
+  const kaynakSayaci = new Map<string, number>();
+  adaylar = adaylar.filter((a) => {
+    const n = (kaynakSayaci.get(a.kaynakAdi) ?? 0) + 1;
+    kaynakSayaci.set(a.kaynakAdi, n);
+    return n <= KAYNAK_BASINA_EN_FAZLA;
+  });
   rapor.adaySayisi = adaylar.length;
   if (adaylar.length === 0) return bitir();
 
-  // 3) Seç
-  const secimler = await sec(adaylar, oncekiler.slice(0, 150).map((o) => o.baslik), adet);
-  rapor.secilen = secimler.length;
-  if (secimler.length === 0) return bitir();
-
-  // 4) Kaynak sayfalarını paralel oku: metin + orijinal ana görsel + gömülü video
-  const hazir = await Promise.all(
-    secimler.map(async (s) => {
-      const aday = adaylar[s.no];
-      const sayfa = await sayfayiIncele(aday.link);
-      // Aynı kaynaktan başka bir haber: Site her habere aynı genel görseli koyuyorsa yakalamak için.
-      const kardes = hepsi.find((a) => a.kaynakAdi === aday.kaynakAdi && a.link !== aday.link)?.link;
-      const gorsel =
-        (await gorseliDogrula(sayfa.gorsel, kardes)) ?? (await gorseliDogrula(aday.rssGorsel, kardes));
-      return {
-        no: s.no,
-        aday,
-        kategori: gecerliKategori(s.kategori) ? s.kategori : "bilim",
-        metin: sayfa.metin,
-        gorsel,
-        video: sayfa.video ?? aday.rssVideo,
-      };
-    }),
+  // 4) Seç (yayınlanacak sayı + yedekler, en iyiden sıralı)
+  const sonKategoriler = sonYayinlar.slice(0, 5).map((o) => KATEGORILER[o.kategori as KategoriSlug]?.ad ?? o.kategori);
+  const secimler = await sec(
+    adaylar,
+    oncekiler.slice(0, 150).map((o) => o.baslik),
+    sonKategoriler,
+    adet + YEDEK_SAYISI,
   );
-  // Aynı görsel birden çok farklı haberde çıktıysa habere özgü değildir (genel kapak/logo): kullanma.
-  const gorselSayisi = new Map<string, number>();
-  for (const h of hazir) if (h.gorsel) gorselSayisi.set(h.gorsel, (gorselSayisi.get(h.gorsel) ?? 0) + 1);
-  for (const h of hazir) if (h.gorsel && gorselSayisi.get(h.gorsel)! > 1) h.gorsel = null;
+  rapor.secilen = secimler.length;
 
-  // 5) Gruplar halinde yaz → kaydet → mail
-  for (let i = 0; i < hazir.length; i += YAZIM_GRUBU) {
+  // 5) Sırayla: kaynak sayfasını oku → yaz → doğrudan yayına al. Hedef sayıya ulaşınca dur.
+  const kullanilanSiteler = new Set<string>();
+  for (const s of secimler) {
+    if (rapor.kaydedilen.length >= adet) break;
     if (Date.now() - baslangic > SURE_SINIRI_MS) {
-      rapor.hatalar.push(`Süre sınırına yaklaşıldı; ${hazir.length - i} haber bu çalıştırmada yazılmadı.`);
+      rapor.hatalar.push("Süre sınırına yaklaşıldı; kalan haberler bu çalıştırmada yazılmadı.");
       break;
     }
-    const grup = hazir.slice(i, i + YAZIM_GRUBU);
-    let yazilar: Yazim["haberler"];
+    const aday = adaylar[s.no];
+    const site = siteAlani(aday.link);
+    if (kullanilanSiteler.has(site)) continue; // aynı çalıştırmada da aynı siteden ikinci haber yok
+
+    const sayfa = await sayfayiIncele(aday.link);
+    // Aynı kaynaktan başka bir haber: Site her habere aynı genel görseli koyuyorsa yakalamak için.
+    const kardes = hepsi.find((a) => a.kaynakAdi === aday.kaynakAdi && a.link !== aday.link)?.link;
+    const gorsel = (await gorseliDogrula(sayfa.gorsel, kardes)) ?? (await gorseliDogrula(aday.rssGorsel, kardes));
+    const video = sayfa.video ?? aday.rssVideo;
+    const onerilen = gecerliKategori(s.kategori) ? s.kategori : "bilim";
+
+    let y: Awaited<ReturnType<typeof yaz>>;
     try {
-      yazilar = await yaz(grup);
+      y = await yaz({ no: s.no, aday, kategori: onerilen, metin: sayfa.metin });
     } catch (e) {
       rapor.hatalar.push(`Yazım hatası: ${e instanceof Error ? e.message : String(e)}`);
       continue;
     }
+    if (!y || !y.uygun) {
+      rapor.elenen.push({ baslik: aday.baslik, neden: y?.red_nedeni || "Yapay zeka yanıt vermedi" });
+      continue;
+    }
+    const paragraflar = (y.paragraflar ?? []).map((p) => String(p).trim()).filter(Boolean);
+    const baslik = String(y.baslik ?? "").trim();
+    const ozet = String(y.ozet ?? "").trim();
+    if (!baslik || !ozet || paragraflar.length < 3) {
+      rapor.elenen.push({ baslik: aday.baslik, neden: "Eksik/kısa metin üretildi" });
+      continue;
+    }
+    if (YASAKLI_KELIMELER.test(`${baslik} ${ozet}`)) {
+      rapor.elenen.push({ baslik, neden: "Yazılan metin yasaklı bir konuya değiyor" });
+      continue;
+    }
+    const kategori: KategoriSlug = gecerliKategori(y.kategori) ? y.kategori : onerilen;
 
-    for (const g of grup) {
-      const y = yazilar.find((x) => x.no === g.no);
-      if (!y || !y.uygun) {
-        rapor.elenen.push({ baslik: g.aday.baslik, neden: y?.red_nedeni || "Yapay zeka yanıt vermedi" });
-        continue;
-      }
-      const paragraflar = (y.paragraflar ?? []).map((p) => String(p).trim()).filter(Boolean);
-      const baslik = String(y.baslik ?? "").trim();
-      const ozet = String(y.ozet ?? "").trim();
-      if (!baslik || !ozet || paragraflar.length < 3) {
-        rapor.elenen.push({ baslik: g.aday.baslik, neden: "Eksik/kısa metin üretildi" });
-        continue;
-      }
-      const kategori: KategoriSlug = gecerliKategori(y.kategori) ? y.kategori : (g.kategori as KategoriSlug);
-
-      try {
-        const haber = await taslakEkle({
+    try {
+      await haberEkle(
+        {
           slug: slugla(baslik),
           baslik,
           ozet,
           paragraflar: paragraflar.slice(0, 5),
           kategori,
-          kaynakAdi: g.aday.kaynakAdi,
-          kaynakUrl: g.aday.link,
-          gorselUrl: g.gorsel,
-          videoUrl: g.video,
-        });
-        let mail = true;
-        try {
-          await taslakBildirimiGonder(haber);
-        } catch (e) {
-          mail = false;
-          rapor.hatalar.push(`Mail gönderilemedi (${baslik}): ${e instanceof Error ? e.message : String(e)}`);
-        }
-        rapor.kaydedilen.push({ baslik, kategori, kaynak: g.aday.kaynakAdi, mail, gorsel: !!g.gorsel, video: !!g.video });
-        await bekle(700); // Resend ücretsiz plan: saniyede en fazla 2 istek
-      } catch (e) {
-        rapor.hatalar.push(`Kaydedilemedi (${baslik}): ${e instanceof Error ? e.message : String(e)}`);
-      }
+          kaynakAdi: aday.kaynakAdi,
+          kaynakUrl: aday.link,
+          gorselUrl: gorsel,
+          videoUrl: video,
+        },
+        "yayinda",
+      );
+      kullanilanSiteler.add(site);
+      rapor.kaydedilen.push({ baslik, kategori, kaynak: aday.kaynakAdi, gorsel: !!gorsel, video: !!video });
+    } catch (e) {
+      rapor.hatalar.push(`Kaydedilemedi (${baslik}): ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 

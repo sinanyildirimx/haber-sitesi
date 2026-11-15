@@ -3,8 +3,9 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { durumGuncelle, enYeniTaslak, haberById, haberGuncelle, type HaberDurumu } from "@/lib/haberler";
-import { taslakBildirimiGonder } from "@/lib/eposta";
+import { haberAjaniniCalistir } from "@/lib/ajan";
+import { durumGuncelle, haberById, haberGuncelle, type HaberDurumu } from "@/lib/haberler";
+import { tarihteBugunuHazirla } from "@/lib/tarihteBugun";
 import { gecerliKategori } from "@/lib/kategoriler";
 import { guvenliUrl, videoyuNormallestir } from "@/lib/medya";
 import { girisYapildiMi, OTURUM_CEREZI, oturumImzasi, sifreDogruMu } from "@/lib/oturum";
@@ -101,18 +102,20 @@ export async function kaydet(_onceki: DuzenleDurumu, form: FormData): Promise<Du
   redirect("/admin");
 }
 
-export type TestMailDurumu = { mesaj?: string; hata?: string };
+export type YayinDurumu = { mesaj?: string; hata?: string };
 
-/** En yeni taslak için gerçek onay linkli bir test maili gönderir. */
-export async function testMailiGonder(): Promise<TestMailDurumu> {
+/** Ajanı elle çalıştırır (gece yasağı elle tetiklemeyi engellemez): 1 haber bulup doğrudan yayınlar. */
+export async function simdiYayinla(): Promise<YayinDurumu> {
   await yetkiKontrol();
   try {
-    const taslak = await enYeniTaslak();
-    if (!taslak) return { hata: "Mail için onay bekleyen bir taslak yok." };
-    await taslakBildirimiGonder(taslak, { test: true });
-    return { mesaj: `Gönderildi: “${taslak.baslik}”` };
+    const rapor = await haberAjaniniCalistir({ gun: 1, adet: 1 });
+    await tarihteBugunuHazirla().catch((e) => console.error(e));
+    yenile();
+    const h = rapor.kaydedilen[0];
+    if (h) return { mesaj: `Yayınlandı: “${h.baslik}” (${h.kaynak})` };
+    return { hata: rapor.hatalar[0] ?? `Uygun haber bulunamadı (${rapor.adaySayisi} aday incelendi).` };
   } catch (e) {
     console.error(e);
-    return { hata: e instanceof Error ? e.message : "Mail gönderilemedi." };
+    return { hata: e instanceof Error ? e.message : "Ajan çalıştırılamadı." };
   }
 }

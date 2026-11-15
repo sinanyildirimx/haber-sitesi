@@ -5,10 +5,11 @@ import { tumHaberler, type Haber, type HaberDurumu } from "@/lib/haberler";
 import { tarihBicimle } from "@/lib/bicim";
 import { girisYapildiMi } from "@/lib/oturum";
 import GirisFormu from "./GirisFormu";
-import TestMailButonu from "./TestMailButonu";
+import SimdiYayinlaButonu from "./SimdiYayinlaButonu";
 import { cikisYap, onayla, reddet, taslagaAl } from "./actions";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
 
 const ikincil =
   "inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3 py-2 text-sm font-medium text-zinc-300 transition hover:bg-zinc-700 hover:text-white";
@@ -40,7 +41,7 @@ export default async function AdminSayfasi() {
           </p>
         </div>
         <div className="flex items-start gap-2">
-          <TestMailButonu className={ikincil} />
+          <SimdiYayinlaButonu className={birincil} />
           <form action={cikisYap}>
             <button className={ikincil}>
               <LogOut className="size-4" aria-hidden />

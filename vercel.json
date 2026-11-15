@@ -2,8 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
     {
-      "path": "/api/ajan",
-      "schedule": "0 4 * * *"
+      "path": "/api/tarihte-bugun",
+      "schedule": "5 21 * * *"
     }
   ]
 }

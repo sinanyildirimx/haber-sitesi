@@ -1,13 +1,15 @@
-export const KATEGORI_SLUGLARI = ["bilim", "teknoloji", "yapay-zeka", "tarih", "kuresel-gundem"] as const;
+export const KATEGORI_SLUGLARI = ["tarih", "bilim", "teknoloji", "yapay-zeka", "oyun", "otomobil", "eglence"] as const;
 
 export type KategoriSlug = (typeof KATEGORI_SLUGLARI)[number];
 
 export const KATEGORILER: Record<KategoriSlug, { slug: KategoriSlug; ad: string }> = {
+  tarih: { slug: "tarih", ad: "Tarih" },
   bilim: { slug: "bilim", ad: "Bilim" },
   teknoloji: { slug: "teknoloji", ad: "Teknoloji" },
   "yapay-zeka": { slug: "yapay-zeka", ad: "Yapay Zeka" },
-  tarih: { slug: "tarih", ad: "Tarih" },
-  "kuresel-gundem": { slug: "kuresel-gundem", ad: "Küresel Gündem" },
+  oyun: { slug: "oyun", ad: "Oyun" },
+  otomobil: { slug: "otomobil", ad: "Otomobil" },
+  eglence: { slug: "eglence", ad: "Eğlence" },
 };
 
 export function gecerliKategori(deger: unknown): deger is KategoriSlug {

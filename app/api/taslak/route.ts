@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { taslakEkle } from "@/lib/haberler";
-import { taslakBildirimiGonder } from "@/lib/eposta";
+import { ONAY_MAILI_ACIK, taslakBildirimiGonder } from "@/lib/eposta";
 import { gecerliKategori } from "@/lib/kategoriler";
 import { slugla } from "@/lib/slug";
 import { guvenliUrl, videoyuNormallestir } from "@/lib/medya";
@@ -77,12 +77,15 @@ export async function POST(istek: Request) {
   }
 
   // Mail gönderilemese bile taslak kaybolmaz; panelden görülebilir.
-  let mail = true;
-  try {
-    await taslakBildirimiGonder(haber);
-  } catch (e) {
-    console.error(e);
-    mail = false;
+  // Onay maili şimdilik kapalı (lib/eposta.ts → ONAY_MAILI_ACIK).
+  let mail = ONAY_MAILI_ACIK;
+  if (mail) {
+    try {
+      await taslakBildirimiGonder(haber);
+    } catch (e) {
+      console.error(e);
+      mail = false;
+    }
   }
 
   return NextResponse.json({ id: haber.id, slug: haber.slug, mailGonderildi: mail }, { status: 201 });

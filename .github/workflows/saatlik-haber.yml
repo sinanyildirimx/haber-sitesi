@@ -1,0 +1,38 @@
+# Polomp — saatlik haber yayını
+# Türkiye saatiyle 07:00–23:00 arası her saat başı 1 haber yayınlar (Türkiye UTC+3, yaz saati yok).
+# 00:00–06:59 arası otomatik çalışma YOKTUR; ayrıca /api/ajan sunucuda Türkiye saatini kontrol edip gece isteklerini reddeder.
+# Gece elle yayın: GitHub > Actions > "Saatlik haber" > Run workflow.
+name: Saatlik haber
+
+on:
+  schedule:
+    # UTC 04:00–20:00 = Türkiye 07:00–23:00 (GitHub zamanlayıcısı birkaç dakika gecikebilir)
+    - cron: "0 4-20 * * *"
+  workflow_dispatch:
+    inputs:
+      adet:
+        description: "Kaç haber yayınlansın? (1-5)"
+        required: false
+        default: "1"
+
+concurrency:
+  group: saatlik-haber
+  cancel-in-progress: false
+
+jobs:
+  yayinla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Haber ajanını çalıştır
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE: https://haber-sitesi-six.vercel.app
+          ELLE: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
+          ADET: ${{ github.event.inputs.adet || '1' }}
+        run: |
+          if [ "$ELLE" = "1" ]; then URL="$SITE/api/ajan?elle=1&adet=$ADET"; else URL="$SITE/api/ajan"; fi
+          echo "İstek: $URL"
+          curl --silent --show-error --fail-with-body --max-time 310 \
+            -H "Authorization: Bearer $CRON_SECRET" "$URL" | tee sonuc.json
+          echo
