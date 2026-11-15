@@ -1,0 +1,4 @@
+# Gizli anahtarlar asla Vercel'e dosya olarak yüklenmez; Vercel panelindeki ortam değişkenlerinden okunur.
+.env*
+node_modules
+.next

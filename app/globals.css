@@ -1,0 +1,49 @@
+@import "tailwindcss";
+
+/* kantan.news koyu tema paleti */
+@theme {
+  --color-zemin: #121212;
+  --color-yuzey: #1a1a1a;
+  --color-yuzey-2: #1e1e1e;
+  --color-metin: #e0e0e0;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--color-zemin);
+  color: var(--color-metin);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: #ffffff;
+  color: var(--color-zemin);
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+  border: 4px solid transparent;
+  background-clip: padding-box;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.kaydirma-gizle {
+  scrollbar-width: none;
+}
+.kaydirma-gizle::-webkit-scrollbar {
+  display: none;
+}
